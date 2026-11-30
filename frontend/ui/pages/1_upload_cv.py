@@ -1,4 +1,4 @@
-import logging
+
 from hashlib import sha256
 from pathlib import Path
 
@@ -12,20 +12,19 @@ from frontend.api_client import api_client
 # ----------------------------------------------------------------------
 # CARICAMENTO DEL CV (testata e percorso sono in app.py)
 # ----------------------------------------------------------------------
-st.markdown(
+st.html(
 	"""
 	<style>
 	.carica-titolo { font-size: 20px; font-weight: 700; color: #1f3a5f; margin-bottom: 2px; }
 	.carica-nota { font-size: 14px; color: #5b6b7d; margin-bottom: 12px; }
 	</style>
 	""",
-	unsafe_allow_html=True,
 )
 
 carica_cv = st.container(key="riquadro_cv")
 with carica_cv:
-	st.markdown('<div class="progress-fase">Passo 1 di 5</div>', unsafe_allow_html=True)
-	st.markdown('<div class="carica-titolo">Carica il tuo CV</div>', unsafe_allow_html=True)
+	st.html('<div class="progress-fase">Passo 1 di 5</div>')
+	st.html('<div class="carica-titolo">Carica il tuo CV</div>')
 	st.markdown(
 		'<div class="carica-nota">🔒 Il CV viene anonimizzato e tutto gira in locale: '
 		"nessun dato esce dal tuo computer.</div>",
@@ -35,6 +34,7 @@ with carica_cv:
 		"Seleziona un CV in formato PDF o DOCX",
 		type=["pdf", "docx"],
 		key="cv_file_upload",
+		max_upload_size=10,
 	)
 	extracted_text = st.session_state.get("extracted_cv_text", "")
 
@@ -72,7 +72,7 @@ with carica_cv:
 				else:
 					st.error(str(error.detail))
 			except Exception as error:
-				logging.exception("Errore inatteso durante l'estrazione del CV")
+				print("Errore inatteso durante l'estrazione del CV")
 				st.session_state["extracted_cv_text"] = ""
 				st.error(f"Errore inatteso nel frontend ({type(error).__name__}). Dettagli qui sotto.")
 				with st.expander("Dettagli tecnici"):

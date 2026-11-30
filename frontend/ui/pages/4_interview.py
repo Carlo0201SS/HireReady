@@ -32,7 +32,7 @@ TOTALE_FASI = len(FASI)
 # ----------------------------------------------------------------------
 # CSS PERSONALIZZATO
 # ----------------------------------------------------------------------
-st.markdown(
+st.html(
     """
     <style>
     .progress-fase {
@@ -114,7 +114,7 @@ st.markdown(
     .briefing-box h4:first-child { margin-top: 0; }
     </style>
     """,
-    unsafe_allow_html=True,
+    
 )
 
 
@@ -138,10 +138,9 @@ if not context or level_position not in {"junior", "middle", "senior"}:
 if "interview_turn" not in st.session_state:
     posizione = html.escape(str(context.get("selected_position", "—")))
 
-    st.markdown('<div class="progress-fase">Prima di iniziare</div>', unsafe_allow_html=True)
-    st.markdown(
+    st.html('<div class="progress-fase">Prima di iniziare</div>')
+    st.html(
         f'<div class="titolo-pagina">Colloquio per: {posizione}</div>',
-        unsafe_allow_html=True,
     )
     st.markdown(
         """
@@ -202,8 +201,8 @@ numero_fase, nome_fase = FASI.get(current_turn.get("phase"), (None, "Colloquio")
 avanzamento = (
     f"Fase {numero_fase} di {TOTALE_FASI}" if numero_fase else "Colloquio"
 )
-st.markdown(f'<div class="progress-fase">{avanzamento}</div>', unsafe_allow_html=True)
-st.markdown(f'<div class="titolo-pagina">{nome_fase}</div>', unsafe_allow_html=True)
+st.html(f'<div class="progress-fase">{avanzamento}</div>')
+st.html(f'<div class="titolo-pagina">{nome_fase}</div>')
 if numero_fase:
     st.progress(numero_fase / TOTALE_FASI)
 
@@ -214,15 +213,14 @@ if numero_fase:
 col_avatar, col_llm = st.columns([1, 9], gap="medium")
 
 with col_avatar:
-    st.markdown(
+    st.html(
         '<div class="avatar-box">H</div><div class="avatar-label">Intervistatore</div>',
-        unsafe_allow_html=True,
     )
 
 with col_llm:
     # <br> al posto degli a capo: una riga vuota spezzerebbe il blocco HTML
     messaggio = html.escape(api_client.turn_message(current_turn)).replace("\n", "<br>")
-    st.markdown(f'<div class="llm-box">{messaggio}</div>', unsafe_allow_html=True)
+    st.html(f'<div class="llm-box">{messaggio}</div>')
 
 
 # ----------------------------------------------------------------------
@@ -262,7 +260,7 @@ if is_closed:
         st.switch_page(str(Path(__file__).resolve().with_name("5_report.py")))
     st.stop()
 
-st.markdown('<div class="label-rispondi">La tua risposta</div>', unsafe_allow_html=True)
+st.html('<div class="label-rispondi">La tua risposta</div>')
 
 chiave_input = f"input_risposta_{st.session_state.get('answer_counter', 0)}"
 
