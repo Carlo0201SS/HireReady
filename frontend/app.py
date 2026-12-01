@@ -13,6 +13,7 @@ st.set_page_config(
 	page_title="HireReady",
 	layout="wide",
 	initial_sidebar_state="collapsed",
+	page_icon= "🚀"
 )
 st.markdown(
 	"""
