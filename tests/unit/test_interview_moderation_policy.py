@@ -22,7 +22,6 @@ from backend.manager.llm.gemma_interview import (
     InterviewState,
     SYSTEM_PROMPT_TEMPLATE,
     ULTIMO_TURNO_DOMANDA,
-    _ensure_meaningful_classification,
     _is_blocked,
     _response_schema_for_turn,
     _validate_turn_payload,
@@ -166,48 +165,57 @@ class InterviewModerationPolicyTests(unittest.TestCase):
             ],
             0,
         )
+        self.assertFalse(
+            any(
+                message.get("role") == "user"
+                or "Inizia il colloquio" in message.get("content", "")
+                for message in state.history
+            )
+        )
+        self.assertIn("ISTRUZIONE DI AVVIO", prompt_messages[1]["content"])
 
-    def test_request_uses_recent_window_and_keeps_complete_history(self):
+    def test_request_keeps_only_questions_in_persistent_history(self):
         interview = GemmaInterview()
         interview._request_turn = Mock(
             return_value=(
-                '{"turn_id":0,"phase":"cv","is_final":false,'
-                '"is_meaningful":null,'
-                '"evaluation_of_previous_answer":null,'
+                '{"turn_id":1,"phase":"cv","is_final":false,'
+                '"is_meaningful":{"azione":"prosegui","motivazione":"Risposta pertinente."},'
+                '"evaluation_of_previous_answer":{"score":7},'
                 '"next_question":{"id":1,"text":"Domanda successiva."}}'
             )
         )
         history = [
             {"role": "system", "content": "Prompt di sistema."},
             {"role": "assistant", "content": "Domanda 1."},
-            {"role": "user", "content": "Risposta 1."},
             {"role": "assistant", "content": "Domanda 2."},
-            {"role": "user", "content": "Risposta 2."},
             {"role": "assistant", "content": "Domanda 3."},
         ]
-        state = InterviewState(turn_id=0, history=history.copy())
+        state = InterviewState(turn_id=1, history=history.copy())
+        interview._check_profile_consistency = Mock(
+            return_value=Mock(status="consistent")
+        )
 
-        with patch(
-            "backend.manager.llm.gemma_interview.INTERVIEW_HISTORY_WINDOW",
-            2,
-        ):
-            interview._call_llm(state, "Risposta corrente.")
+        interview._call_llm(state, "Risposta corrente.")
 
         prompt_messages = interview._request_turn.call_args.args[0]
-        self.assertEqual(
-            prompt_messages,
-            [
-                {"role": "system", "content": "Prompt di sistema."},
-                {"role": "assistant", "content": "Domanda 2."},
-                {"role": "user", "content": "Risposta 2."},
-                {"role": "assistant", "content": "Domanda 3."},
-                {"role": "user", "content": "Risposta corrente."},
-            ],
+        self.assertEqual(prompt_messages[0], history[0])
+        self.assertEqual(len(prompt_messages), 2)
+        prompt_context = prompt_messages[1]["content"]
+        self.assertIn("DOMANDE GIÀ POSTE", prompt_context)
+        self.assertIn("1. Domanda 1.", prompt_context)
+        self.assertIn("2. Domanda 2.", prompt_context)
+        self.assertIn("3. Domanda 3.", prompt_context)
+        self.assertIn(
+            "DOMANDA A CUI RISPONDE IL CANDIDATO:\nDomanda 3.",
+            prompt_context,
         )
-        self.assertEqual(len(state.history), len(history) + 2)
+        self.assertIn(
+            "RISPOSTA DEL CANDIDATO AL TURNO CORRENTE:\nRisposta corrente.",
+            prompt_context,
+        )
         self.assertEqual(
-            state.history[:-1],
-            history + [{"role": "user", "content": "Risposta corrente."}],
+            state.history,
+            history + [{"role": "assistant", "content": "Domanda successiva."}],
         )
 
     def test_json_schema_documents_moderation_and_finalization_rules(self):
@@ -318,40 +326,14 @@ class InterviewModerationPolicyTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             HireReadyTurn.model_validate(missing_classification)
 
-    def test_missing_classification_defaults_to_continue_only_after_start(self):
-        initial_payload = {
-            "turn_id": 0,
-            "is_meaningful": None,
-        }
-        self.assertIs(
-            _ensure_meaningful_classification(initial_payload, 0),
-            initial_payload,
-        )
-
-        payload = {"turn_id": 3, "is_meaningful": None}
-        result = _ensure_meaningful_classification(payload, 3)
-        self.assertEqual(result["is_meaningful"]["azione"], "prosegui")
-        self.assertEqual(result["is_meaningful"]["lingua"], "non determinata")
-
-        missing_payload = {"turn_id": 4}
-        result = _ensure_meaningful_classification(missing_payload, 4)
-        self.assertEqual(result["is_meaningful"]["azione"], "prosegui")
-
-        classified_payload = {
-            "turn_id": 2,
-            "is_meaningful": {
-                "azione": "blocca",
-                "lingua": "Italiano",
-                "motivazione": "Insulto offensivo.",
-            },
-        }
-        self.assertIs(
-            _ensure_meaningful_classification(classified_payload, 2),
-            classified_payload,
-        )
-
-    def test_turn_payload_validation_applies_safe_classification_fallback(self):
-        turn = _validate_turn_payload(
+    def test_turn_payload_rejects_missing_or_null_classification_after_start(self):
+        for payload in (
+            (
+                '{"turn_id":5,"phase":"carriera","is_final":false,'
+                '"evaluation_of_previous_answer":{"score":8},'
+                '"next_question":{"id":6,'
+                '"text":"Raccontami il tuo percorso professionale."}}'
+            ),
             (
                 '{"turn_id":5,"phase":"carriera","is_final":false,'
                 '"is_meaningful":null,'
@@ -359,12 +341,9 @@ class InterviewModerationPolicyTests(unittest.TestCase):
                 '"next_question":{"id":6,'
                 '"text":"Raccontami il tuo percorso professionale."}}'
             ),
-            5,
-        )
-
-        self.assertIsNotNone(turn.is_meaningful)
-        assert turn.is_meaningful is not None
-        self.assertEqual(turn.is_meaningful.azione, "prosegui")
+        ):
+            with self.assertRaises(ValidationError):
+                _validate_turn_payload(payload, 5)
 
     def test_turn_id_phase_schedule_and_early_moderation_close(self):
         schedule = {

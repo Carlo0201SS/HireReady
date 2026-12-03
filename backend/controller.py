@@ -223,6 +223,7 @@ def generate_interview_report(
 	summary = _interview_reporter().summarize(
 		request.history,
 		request.contenuto,
+		request.answers,
 	)
 	return InterviewReportResponse(
 		summary=summary.summary,

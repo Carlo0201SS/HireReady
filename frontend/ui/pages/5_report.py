@@ -72,12 +72,6 @@ report = st.session_state.get("interview_report")
 if report is None:
 	contenuto = (current_turn.get("is_meaningful") or {}).get("motivazione", "")
 	report_history = history
-	if (
-		current_turn.get("is_final")
-		and current_turn.get("closure_reason") is None
-		and (current_turn.get("is_meaningful") or {}).get("azione") != "blocca"
-	):
-		report_history = history[:-2]
 	with st.spinner("Gemma sta preparando il riepilogo del colloquio..."):
 		try:
 			report = api_client.generate_report(

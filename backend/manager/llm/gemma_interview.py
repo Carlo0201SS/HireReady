@@ -4,7 +4,6 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any
 
 from pydantic import ValidationError
 
@@ -32,16 +31,6 @@ DOMANDE_CARRIERA = CAREER_LAST_TURN_ID - CAREER_FIRST_TURN_ID + 1
 DOMANDE_TECNICHE = FINAL_TURN_ID - TECHNICAL_FIRST_TURN_ID
 DOMANDE_TOTALI = FINAL_TURN_ID
 ULTIMO_TURNO_DOMANDA = FINAL_TURN_ID - 1
-try:
-    INTERVIEW_HISTORY_WINDOW = int(
-        os.getenv("HIREREADY_INTERVIEW_HISTORY_WINDOW", "6")
-    )
-except ValueError as error:
-    raise RuntimeError(
-        "HIREREADY_INTERVIEW_HISTORY_WINDOW deve essere un numero intero."
-    ) from error
-if INTERVIEW_HISTORY_WINDOW < 1:
-    raise RuntimeError("HIREREADY_INTERVIEW_HISTORY_WINDOW deve essere almeno 1.")
 SYSTEM_PROMPT_TEMPLATE = """# RUOLO
 Sei un intervistatore tecnico esperto e membro del team Risorse Umane. Conosci a fondo il mondo IT e ICT, in particolare le posizioni di sviluppo web con qualsiasi tecnologia presente sul mercato. Sei esperto anche di AI e delle posizioni di ML Engineer e AI Developer.
 
@@ -129,7 +118,7 @@ CONTRADICTION_MESSAGE = (
     "incompatibili tra il profilo e le risposte. Sarà necessaria una verifica."
 )
 
-logger = logging.getLogger(__name__)
+
 
 
 def _is_blocked(turn: HireReadyTurn) -> bool:
@@ -143,30 +132,6 @@ def _is_blocked(turn: HireReadyTurn) -> bool:
     )
 
 
-def _ensure_meaningful_classification(
-    payload: Any,
-    turn_id: int,
-) -> Any:
-    """Default to continuing when a non-initial turn has no classification."""
-    if (
-        turn_id > 0
-        and isinstance(payload, dict)
-        and payload.get("is_meaningful") is None
-    ):
-        logger.warning(
-            "Gemma omitted is_meaningful at turn_id=%s; defaulting to 'prosegui'.",
-            turn_id,
-        )
-        payload = dict(payload)
-        payload["is_meaningful"] = {
-            "azione": "prosegui",
-            "motivazione": (
-                "Lingua della risposta non determinata."
-            ),
-        }
-    return payload
-
-
 def _validate_turn_payload(content: str, turn_id: int) -> HireReadyTurn:
     context = {"expected_turn_id": turn_id}
     try:
@@ -174,7 +139,6 @@ def _validate_turn_payload(content: str, turn_id: int) -> HireReadyTurn:
     except json.JSONDecodeError:
         return HireReadyTurn.model_validate_json(content, context=context)
 
-    payload = _ensure_meaningful_classification(payload, turn_id)
     return HireReadyTurn.model_validate(payload, context=context)
 
 
@@ -319,6 +283,7 @@ class GemmaInterview:
         anonymized_cv: str,
         position_description: str = "",
     ) -> tuple[HireReadyTurn, InterviewState]:
+        
         """Avvia un nuovo colloquio: turno 0 della fase CV."""
         if not position.strip():
             raise ValueError("La posizione selezionata è vuota.")
@@ -366,17 +331,14 @@ class GemmaInterview:
         if not candidate_answer.strip():
             raise ValueError("La risposta del candidato è vuota.")
 
-        # Se l'ultimo turno ha posto una domanda, registriamo la risposta
+        # La risposta viene usata solo per il turno corrente e non viene memorizzata.
         if state.last_turn and state.last_turn.next_question is not None:
-            state.history.append({"role": "user", "content": candidate_answer.strip()})
             state.turn_id += 1
 
         turn = self._call_llm(state, candidate_answer.strip())
         state.last_turn = turn
 
-        if _is_blocked(turn):
-            turn = self._force_close_turn(turn)
-            state.last_turn = turn
+        
 
         # La risposta API deve segnalare la chiusura sia per moderazione sia
         # al termine normale del turno finale.
@@ -390,23 +352,7 @@ class GemmaInterview:
         state: InterviewState,
         candidate_answer: str,
     ) -> ProfileConsistencyCheck:
-        user_messages = [
-            message
-            for message in state.history
-            if message.get("role") == "user"
-        ]
-        if (
-            user_messages
-            and user_messages[-1].get("content") == candidate_answer
-        ):
-            user_messages.pop()
-        previous_answers = [
-            message["content"]
-            for message in user_messages
-            if isinstance(message.get("content"), str)
-            and message.get("content") != "Inizia il colloquio. Rivolgiti al candidato dandogli del tu, presentati brevemente e poni la prima domanda sulla sua esperienza professionale descritta nel CV."
-        ]
-        reference_text = "\n".join([state.anonymized_cv, *previous_answers])
+        reference_text = state.anonymized_cv
 
         schema = {
             "type": "object",
@@ -457,7 +403,6 @@ class GemmaInterview:
                 "content": json.dumps(
                     {
                         "anonymized_cv": state.anonymized_cv,
-                        "previous_candidate_answers": previous_answers,
                         "current_candidate_answer": candidate_answer,
                     },
                     ensure_ascii=False,
@@ -505,7 +450,7 @@ class GemmaInterview:
                 or current_claim.casefold() not in candidate_answer.casefold()
                 or conflicting_claim.casefold() not in reference_text.casefold()
             ):
-                logger.warning(
+                print(
                     "Ignorata una contraddizione del profilo priva di citazioni "
                     "verificabili."
                 )
@@ -538,11 +483,10 @@ class GemmaInterview:
         state: InterviewState,
         last_user_message: str,
     ) -> HireReadyTurn:
-        # Se l'ultimo messaggio in history è già la risposta utente la riusiamo,
-        # altrimenti la accodiamo (turno 0 non ha una risposta utente vera).
+        # Mantiene nella history solo il prompt di sistema e le domande dell'assistente.
+        # La risposta corrente viene allegata solo alla chiamata in corso.
         history = list(state.history)
-        if not history or history[-1]["content"] != last_user_message:
-            history.append({"role": "user", "content": last_user_message})
+        history.append({"role": "user", "content": last_user_message})
 
         response_format = {
             "type": "json_schema",
@@ -595,8 +539,8 @@ class GemmaInterview:
                 candidate_answer=last_user_message,
             )
             if consistency.status == "contradiction":
-                logger.info(
-                    "Contraddizione verificata nel profilo; chiusura anticipata "
+                print(
+                    f"Contraddizione verificata nel profilo; chiusura anticipata "
                     "del colloquio (turn_id=%s).",
                     state.turn_id,
                 )
@@ -605,12 +549,17 @@ class GemmaInterview:
                     consistency,
                 )
 
-        # Aggiorna la history con la domanda posta dal modello (se presente)
+        # Aggiorna la history persistente solo con la domanda posta dal modello.
         if turn.next_question is not None:
             history.append(
                 {"role": "assistant", "content": turn.next_question.text}
             )
-        state.history = history
+        state.history = [
+            message
+            for message in history
+            if message.get("role") == "system"
+            or message.get("role") == "assistant"
+        ]
         return turn
 
     @staticmethod
@@ -621,8 +570,41 @@ class GemmaInterview:
             else []
         )
         conversation = history[len(system_prompt) :]
-        recent_messages = conversation[-(2 * INTERVIEW_HISTORY_WINDOW) :]
-        return system_prompt + recent_messages
+        questions = [
+            message
+            for message in conversation
+            if message.get("role") == "assistant"
+        ]
+        current_input = [
+            message
+            for message in conversation
+            if message.get("role") == "user"
+        ]
+        if not current_input:
+            return system_prompt
+
+        current_message = current_input[-1].get("content", "")
+        if not questions:
+            context = (
+                "DOMANDE GIÀ POSTE: nessuna; questo è il primo turno.\n\n"
+                "ISTRUZIONE DI AVVIO:\n"
+                f"{current_message}"
+            )
+        else:
+            numbered_questions = "\n".join(
+                f"{index}. {message.get('content', '')}"
+                for index, message in enumerate(questions, start=1)
+            )
+            latest_question = questions[-1].get("content", "")
+            context = (
+                "DOMANDE GIÀ POSTE (in ordine cronologico; non ripeterle):\n"
+                f"{numbered_questions}\n\n"
+                "DOMANDA A CUI RISPONDE IL CANDIDATO:\n"
+                f"{latest_question}\n\n"
+                "RISPOSTA DEL CANDIDATO AL TURNO CORRENTE:\n"
+                f"{current_message}"
+            )
+        return system_prompt + [{"role": "user", "content": context}]
 
     def _request_turn(self, messages, response_format) -> str:
         """Chiama LM Studio e restituisce il content testuale della risposta."""
@@ -651,30 +633,7 @@ class GemmaInterview:
             raise RuntimeError("Gemma non ha restituito un JSON testuale.")
         return content
 
-    @staticmethod
-    def _force_close_turn(turn: HireReadyTurn) -> HireReadyTurn:
-        """Sostituisce il turno con un messaggio di chiusura controllato."""
-        meaningful = turn.is_meaningful
-        if meaningful is not None:
-            meaningful = meaningful.model_copy(
-                update={
-                    "azione": "blocca",
-                    "motivazione": (
-                        "Il colloquio può proseguire solo in italiano. "
-                        f"La risposta è stata rilevata in {meaningful.lingua}."
-                    ),
-                }
-            )
-        forced = turn.model_copy(
-            update={
-                "is_final": True,
-                "phase": "finale",
-                "next_question": None,
-                "is_meaningful": meaningful,
-            }
-        )
-        # La property model_validator accetta solo questo formato (is_final=True + phase finale)
-        return forced
+    
     
     # ------------------------------------------------------------------
     # Utility: messaggio finale da mostrare al candidato

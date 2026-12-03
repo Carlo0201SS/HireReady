@@ -37,12 +37,30 @@ class GemmaInterviewReporter:
 		self,
 		history: list[dict[str, str]],
 		contenuto: str,
+		answers: list | None = None,
 	) -> InterviewSummary:
 		conversation = [
 			{"role": message["role"], "content": message["content"]}
 			for message in history
 			if message.get("role") in {"user", "assistant"}
 		]
+		if answers:
+			conversation = []
+			for answer in answers:
+				question = (
+					answer.question
+					if hasattr(answer, "question")
+					else answer.get("question")
+				)
+				candidate_answer = (
+					answer.answer
+					if hasattr(answer, "answer")
+					else answer.get("answer")
+				)
+				conversation.extend([
+					{"role": "assistant", "content": question},
+					{"role": "user", "content": candidate_answer},
+				])
 		messages = [
 			{"role": "system", "content": REPORT_SYSTEM_PROMPT},
 			{
